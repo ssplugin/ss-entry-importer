@@ -2,83 +2,101 @@
 {% do view.registerAssetBundle("ssplugin\\ssentryimporter\\assetbundles\\IndexCpSection\\IndexCpSectionAsset") %}
 
 {% set selectedTab = 'elementmap' %}
+{% set state = craft.ssEntryImporter.state %}
+{% set section = craft.ssEntryImporter.section %}
+{% set entryType = craft.ssEntryImporter.entryType %}
+
+{# Preselects the CSV column whose name matches the field handle/name (case-insensitive). #}
+{% macro columnOptions(header, handle, name) %}
+    <option value="">- Select -</option>
+    {% for column in header %}
+        {% set matches = column|lower in [handle|lower, name|lower] %}
+        <option value="{{ column }}" {{ matches ? 'selected' }}>{{ column }}</option>
+    {% endfor %}
+{% endmacro %}
 
 {% set content %}
-	{% set settings = craft.app.getModule('ss-entry-importer').getSettings() %}
-	{% if settings.section and settings.entry_type %}
-		{% set section  = craft.app.sections.getSectionById( settings.section ) %}
-		{% set entryType = craft.app.sections.getSectionById( settings.section ).getEntryTypes() %}
-
-		<table>
+    {% if not section or not entryType %}
+        <div class="error">
+            <h3>Please add section and entry type and then import CSV file.</h3>
+            <p><a href="{{ cpUrl('ss-entry-importer/settings') }}">Go to Settings</a></p>
+        </div>
+    {% elseif not state.rowCount %}
+        <div class="error">
+            <h3>Please upload a CSV file first.</h3>
+            <p><a href="{{ cpUrl('ss-entry-importer') }}">Go to Import</a></p>
+        </div>
+    {% else %}
+        <table>
             <tbody>
                 <tr>
                     <td><strong>Section: &nbsp;</strong></td>
-                    <td>{{ section }}</td>
+                    <td>{{ section.name }}</td>
                 </tr>
                 <tr>
                     <td><strong>Entry type:&nbsp;</strong></td>
-                    <td>{% for entfield in entryType %}{% if( entfield.id == settings.entry_type ) %} {{ entfield.handle }} {% endif %} {% endfor %} </td>
+                    <td>{{ entryType.name }} ({{ entryType.handle }})</td>
+                </tr>
+                <tr>
+                    <td><strong>File:&nbsp;</strong></td>
+                    <td>{{ state.fileName }} ({{ state.rowCount }} rows → {{ state.rowCount }} new entries)</td>
                 </tr>
             </tbody>
         </table>
-        <hr>  
-		<br><br>
-		<form method="post" action="" accept-charset="UTF-8" enctype="multipart/form-data">
-			{{ csrfInput() }}
-			<input type="hidden" name="action" value="ss-entry-importer/feed/import">
-			<table width="50%">
-				<thead>
-					<th>Fields</th>
-					<th>Element</th>
-				</thead>
-				<tbody class="field-mapping-tbl">
-					<tr>
-						<td colspan="2">&nbsp;</td>
-					</tr>	
-					<tr>
-						<td><strong>Title</strong></td>
-						<td>
-							<div class="select">
-								<select  class="entry-title" name="title">
-									<option value="NULL">- Select -</option>				
-									{% for data in setting.response_header %}											
-										<option value="{{ data }}">{{data}}</option>						
-									{% endfor %}
-								 </select>
-							</div>
-						</td>
-					</tr>
-					<tr>
-						<td colspan="2">&nbsp;</td>
-					</tr>	
-					{% for entfield in entryType %}
-						{% if( entfield.id == settings.entry_type ) %}
+        <hr>
+        <br>
+        <form method="post" action="" accept-charset="UTF-8">
+            {{ csrfInput() }}
+            {{ actionInput('ss-entry-importer/feed/import') }}
 
-							{% for fields in entfield.getFieldLayout().getCustomFields() %}
-								<tr>				
-									<td><strong>{{ fields.name }}</strong> <br/>(handle: {{ fields.handle }})					
-									</td>				
-									<td><div class="select">
-											<select class="element" name="setting[{{ fields.handle }}]">
-												<option value="NULL">- Select -</option>
-												{% for data in setting.response_header %}											
-													<option value="{{ data }}">{{data}}</option>						
-												{% endfor %}
-											</select>
-										</div>
-									</td>
-								</tr>
-							{% endfor %}
-						{% endif %}
-					{% endfor %}
-				</tbody>
-			</table>
-			<br>
-			<input type="submit" class="btn submit" value="Import">
-		</form>
-	{% else %}
-		<div class="error">
-			<h3>Please add section and entry type and then import CSV file.</h3>
-		</div>
-	{% endif %}
+            <table width="50%">
+                <thead>
+                    <th>Fields</th>
+                    <th>CSV column</th>
+                </thead>
+                <tbody class="field-mapping-tbl">
+                    <tr>
+                        <td colspan="2">&nbsp;</td>
+                    </tr>
+                    {% if entryType.hasTitleField %}
+                        <tr>
+                            <td><strong>Title</strong></td>
+                            <td>
+                                <div class="select">
+                                    <select class="entry-title" name="title">
+                                        {{ _self.columnOptions(state.header, 'title', 'title') }}
+                                    </select>
+                                </div>
+                            </td>
+                        </tr>
+                    {% else %}
+                        <tr>
+                            <td colspan="2" class="light">Titles are generated automatically by this entry type.</td>
+                        </tr>
+                    {% endif %}
+                    <tr>
+                        <td colspan="2">&nbsp;</td>
+                    </tr>
+                    {% for field in craft.ssEntryImporter.customFields %}
+                        <tr>
+                            <td>
+                                <strong>{{ field.name }}</strong><br>
+                                <span class="light">(handle: {{ field.handle }}, {{ field.displayName() }})</span>
+                            </td>
+                            <td>
+                                <div class="select">
+                                    <select class="element" name="setting[{{ field.handle }}]">
+                                        {{ _self.columnOptions(state.header, field.handle, field.name) }}
+                                    </select>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            <br>
+            <p class="light">Supported field types: Plain Text, Email, Radio Buttons, Dropdown, URL. Each click on Import creates new entries.</p>
+            <input type="submit" class="btn submit" value="Import">
+        </form>
+    {% endif %}
 {% endset %}

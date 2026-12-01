@@ -2,70 +2,98 @@
 {% do view.registerAssetBundle("ssplugin\\ssentryimporter\\assetbundles\\IndexCpSection\\IndexCpSectionAsset") %}
 
 {% set selectedTab = 'settings' %}
-{% set sections = craft.app.sections.allSections() %}
-{% set settings = craft.app.getModule('ss-entry-importer').getSettings() %}
+{% set state = craft.ssEntryImporter.state %}
+{% set sections = craft.ssEntryImporter.sections %}
+{% set entryTypes = craft.ssEntryImporter.getEntryTypes(state.section) %}
+
 {% set content %}
-	<form method="post" action="" accept-charset="UTF-8" enctype="multipart/form-data">
-		{{ csrfInput() }}
-      	<input type="hidden" name="action" value="ss-entry-importer/feed/addsection" />
-      	<input type="hidden" name="redirect" value="" />
-		<div class="field" id="ss-field">
+    <form method="post" action="" accept-charset="UTF-8">
+        {{ csrfInput() }}
+        {{ actionInput('ss-entry-importer/feed/addsection') }}
+
+        <div class="field" id="ss-field">
             <div class="heading">
-                <label id="section-name-label" for="section">Select section:</label>
+                <label id="section-name-label" for="section-name">Select section:</label>
             </div>
-	        <div class="input ltr">
-	            <div class="select">
-	    		<select id="section-name" name="section">
-	    			<option value="">-Select-</option>       	    			
-	                {% for group in sections %}
-	        			<option value="{{group.id}}">{{group.name}}</option>
-	    			{% endfor %}
-	            </select>
-				</div>
-	    	</div><br>
-	    	<div class="heading">
-                <label id="enrty-name-label">Enrty type:</label>
+            <div class="input ltr">
+                <div class="select">
+                    <select id="section-name" name="section">
+                        <option value="">-Select-</option>
+                        {% for section in sections %}
+                            <option value="{{ section.id }}" {{ section.id == state.section ? 'selected' }}>{{ section.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div><br>
+
+            <div class="heading">
+                <label id="entry-type-label" for="entry-type">Entry type:</label>
             </div>
-	    	<div class="input ltr">
-	            <div class="select">
-	    		<select id="entry-type" name="entry_type">	    			
-	    			<option value="">-Select-</option>
-	            </select>
-				</div>
-	    	</div><br>
-	    	<div class="heading">
-                <label id="enrty-name-label">Enrty status:</label>
+            <div class="input ltr">
+                <div class="select">
+                    <select id="entry-type" name="entry_type">
+                        <option value="">-Select-</option>
+                        {% for entryType in entryTypes %}
+                            <option value="{{ entryType.id }}" {{ entryType.id == state.entryType ? 'selected' }}>{{ entryType.name }} ({{ entryType.handle }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div><br>
+
+            <div class="heading">
+                <label id="entry-status-label" for="entry-status">Entry status:</label>
             </div>
-	    	<div class="input ltr">
-	            <div class="select">
-	    		<select id="entry-type" name="entry_status">	    			
-	    			<option value="true">Enable</option>
-	    			<option value="false">Disable</option>
-	            </select>
-				</div>
-	    	</div>
+            <div class="input ltr">
+                <div class="select">
+                    <select id="entry-status" name="entry_status">
+                        <option value="true" {{ state.entryStatus ? 'selected' }}>Enable</option>
+                        <option value="false" {{ not state.entryStatus ? 'selected' }}>Disable</option>
+                    </select>
+                </div>
+            </div>
         </div>
-    	<input class="btn submit" type="submit" value="{{ 'Continue'|t }}">
+
+        <input class="btn submit" type="submit" value="{{ 'Continue'|t('app') }}">
     </form>
+
     {% js %}
-        $('#section-name').change(function(e){
-        	var sec = $(this).val();
-        	if( sec != '') {
-	            e.preventDefault();           
-	            $.ajax({
-	                type: "GET",
-	                dataType: 'json',             
-	                headers: {
-	                    "X-CSRF-Token" : '{{ craft.app.request.csrfToken }}',
-	                },
-	                url: '{{ url() }}/actions/ss-entry-importer/feed/getenrty?sec='+sec,
-	                
-	                success: function(data){	                	
-						$('#entry-type').html(data);
-	                }
-	            });
-	        }
-        });
-       
+        (function () {
+            var sectionSelect = document.getElementById('section-name');
+            var entryTypeSelect = document.getElementById('entry-type');
+
+            function resetEntryTypes() {
+                entryTypeSelect.innerHTML = '';
+                var placeholder = document.createElement('option');
+                placeholder.value = '';
+                placeholder.textContent = '-Select-';
+                entryTypeSelect.appendChild(placeholder);
+            }
+
+            sectionSelect.addEventListener('change', function () {
+                resetEntryTypes();
+
+                if (!sectionSelect.value) {
+                    return;
+                }
+
+                Craft.sendActionRequest('GET', 'ss-entry-importer/feed/entry-types', {
+                    params: {sectionId: sectionSelect.value}
+                }).then(function (response) {
+                    response.data.entryTypes.forEach(function (entryType) {
+                        var option = document.createElement('option');
+                        option.value = entryType.id;
+                        option.textContent = entryType.name + ' (' + entryType.handle + ')';
+                        entryTypeSelect.appendChild(option);
+                    });
+
+                    // Preselect when the section has a single entry type.
+                    if (response.data.entryTypes.length === 1) {
+                        entryTypeSelect.value = String(response.data.entryTypes[0].id);
+                    }
+                }).catch(function () {
+                    Craft.cp.displayError('Could not load the entry types.');
+                });
+            });
+        })();
     {% endjs %}
 {% endset %}

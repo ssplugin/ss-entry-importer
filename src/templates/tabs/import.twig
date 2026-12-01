@@ -2,36 +2,48 @@
 {% do view.registerAssetBundle("ssplugin\\ssentryimporter\\assetbundles\\IndexCpSection\\IndexCpSectionAsset") %}
 
 {% set selectedTab = 'import' %}
+{% set state = craft.ssEntryImporter.state %}
+{% set section = craft.ssEntryImporter.section %}
+{% set entryType = craft.ssEntryImporter.entryType %}
+
 {% set content %}
-    {% set settings = craft.app.getModule('ss-entry-importer').getSettings() %}
-    {% if settings.section %}
-        {% set entryType = craft.app.sections.getSectionById( settings.section ).getEntryTypes() %}
+    {% if section and entryType %}
         <table>
             <tbody>
                 <tr>
                     <td><strong>Section: &nbsp;</strong></td>
-                    <td>{% if settings.section %} {% set section = craft.app.sections.getSectionById(settings.section) %} {{ section }} {% endif %}</td>
+                    <td>{{ section.name }}</td>
                 </tr>
                 <tr>
                     <td><strong>Entry type:&nbsp;</strong></td>
-                    <td>{% for entfield in entryType %}{% if( entfield.id == settings.entry_type ) %} {{ entfield.handle }} {% endif %} {% endfor %} </td>
+                    <td>{{ entryType.name }} ({{ entryType.handle }})</td>
                 </tr>
+                <tr>
+                    <td><strong>Entry status:&nbsp;</strong></td>
+                    <td>{{ state.entryStatus ? 'Enabled' : 'Disabled' }}</td>
+                </tr>
+                {% if state.fileName %}
+                    <tr>
+                        <td><strong>Uploaded file:&nbsp;</strong></td>
+                        <td>{{ state.fileName }} ({{ state.rowCount }} rows) – <a href="{{ cpUrl('ss-entry-importer/elementmap') }}">continue to field mapping</a></td>
+                    </tr>
+                {% endif %}
             </tbody>
         </table>
-        <hr>  
-    	<form method="post" action="" accept-charset="UTF-8" enctype="multipart/form-data">
-    		{{ csrfInput() }}
-          	<input type="hidden" name="action" value="ss-entry-importer/feed/upload" />
-          	<input type="hidden" name="redirect" value="" />
-                      
-          	<h3>Please upload/ Import CSV file here.</h3>
-          	<p><input type="file" name="file" multiple></p>      	
-      		<input type="submit" class="btn submit" value="Upload File">  		
+        <hr>
+        <form method="post" action="" accept-charset="UTF-8" enctype="multipart/form-data">
+            {{ csrfInput() }}
+            {{ actionInput('ss-entry-importer/feed/upload') }}
+
+            <h3>Please upload/ Import CSV file here.</h3>
+            <p class="light">The first row must contain the column names. Columns are separated by commas.</p>
+            <p><input type="file" name="file" accept=".csv,text/csv" required></p>
+            <input type="submit" class="btn submit" value="Upload File">
         </form>
     {% else %}
         <div class="error">
             <h3>Please add section and entry type and then import CSV file.</h3>
+            <p><a href="{{ cpUrl('ss-entry-importer/settings') }}">Go to Settings</a></p>
         </div>
     {% endif %}
-    
 {% endset %}

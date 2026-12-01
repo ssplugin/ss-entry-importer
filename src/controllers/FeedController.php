@@ -1,6 +1,6 @@
 <?php
 /**
- * SS Entry Importer plugin for Craft CMS 3.x
+ * SS Entry Importer plugin for Craft CMS 4.x / 5.x
  *
  * The plugin will be used for an importing an entries from a CSV file.(Supported field type: Plain Text, Email, Radio Buttons, Dropdown, URL.)
  *
@@ -10,27 +10,19 @@
 
 namespace ssplugin\ssentryimporter\controllers;
 
-use ssplugin\ssentryimporter\SsEntryImporter;
-
 use Craft;
-use craft\web\Controller;
 use craft\helpers\UrlHelper;
+use craft\models\Section;
+use craft\web\Controller;
+use craft\web\UploadedFile;
+use ssplugin\ssentryimporter\SsEntryImporter;
+use yii\base\UserException;
+use yii\web\Response;
 
 /**
- * Feed Controller
+ * Feed controller: section selection, CSV upload, entry type lookup and import.
  *
- * Generally speaking, controllers are the middlemen between the front end of
- * the CP/website and your plugin’s services. They contain action methods which
- * handle individual tasks.
- *
- * A common pattern used throughout Craft involves a controller action gathering
- * post data, saving it on a model, passing the model off to a service, and then
- * responding to the request appropriately depending on the service method’s response.
- *
- * Action methods begin with the prefix “action”, followed by a description of what
- * the method does (for example, actionSaveIngredient()).
- *
- * https://craftcms.com/docs/plugins/controllers
+ * Every action requires a control panel request by a user with access to the plugin.
  *
  * @author    SystemSeeders
  * @package   SsEntryImporter
@@ -38,101 +30,191 @@ use craft\helpers\UrlHelper;
  */
 class FeedController extends Controller
 {
-    // Public Methods
-    // =========================================================================
+    /**
+     * @inheritdoc
+     */
+    public function beforeAction($action): bool
+    {
+        if (!parent::beforeAction($action)) {
+            return false;
+        }
+
+        $this->requireCpRequest();
+        $this->requirePermission(SsEntryImporter::PERMISSION);
+
+        return true;
+    }
 
     /**
-     * Handle a request going to our plugin's index action URL,
-     * e.g.: actions/ss-entry-importer/feed
-     *
-     * @return mixed
+     * Saves the section, entry type and entry status for the current user.
      */
-    public function actionUpload()
+    public function actionAddsection(): Response
     {
-        if( UrlHelper::cpUrl() != '' ) {
-            $cpUrl = UrlHelper::cpUrl();
-        } else {
-            $cpUrl = trim( Craft::getAlias('@web') );
-        }
-        $settings = craft::$app->plugins->getPlugin('ss-entry-importer')->getSettings();
-        if( $settings->section ) {
-            if( isset( $_FILES['file'] ) ) {
-               
-                $file_name = $_FILES['file']['name'];
-                $file_size = $_FILES['file']['size'];
-                $file_tmp  = $_FILES['file']['tmp_name'];
-                $file_type = $_FILES['file']['type'];
-                $ext       = pathinfo($file_name, PATHINFO_EXTENSION);
-                if( $ext == 'csv' ) {
-                    $str = fopen($file_tmp, 'r');
-                    $header = NULL;
-                    $data = [];
-                    while ( ( $row = fgetcsv( $str, 1000, ',' ) ) !== FALSE)
-                    {
-                       
-                        if( !$header ) {
-                            $header = $row;
-                        } else {
-                            $data[] = array_combine($header, $row);
-                        }
-                    }
-                    fclose($str);        
-
-                    $plugin = ssentryimporter::getInstance();                        
-                    $settings = ['response_data'  => $data, 'response_header' => $header];
-                    Craft::$app->getPlugins()->savePluginSettings( $plugin, $settings );            
-                    
-                    return $this->redirect($cpUrl.'/ss-entry-importer/elementmap');               
-                } else {
-                    Craft::$app->session->setError('please choose a CSV file..');
-                }                              
-            }
-        } else {
-            Craft::$app->session->setError('please add section and entry type.');
-        }        
-    }
-
-    public function actionAddsection()
-    {
-        if( UrlHelper::cpUrl() != '' ) {
-            $cpUrl = UrlHelper::cpUrl();
-        } else {
-            $cpUrl = trim( Craft::getAlias('@web') );
-        }
-        $section      = Craft::$app->getRequest()->getParam('section');
-        $entry_type   = Craft::$app->getRequest()->getParam('entry_type');
-        $entry_status = Craft::$app->getRequest()->getParam('entry_status');
-        $plugin       = ssentryimporter::getInstance();                        
-        $settings     = ['section'  => $section, 'entry_type' => $entry_type, 'entry_status' => $entry_status];
-                      
-        Craft::$app->getPlugins()->savePluginSettings($plugin, $settings);
-
-        return $this->redirect($cpUrl.'/ss-entry-importer');        
-    }
-
-    public function actionImport()
-    {        
         $this->requirePostRequest();
-        $request  = Craft::$app->getRequest();        
-        $getParam = $request->bodyParams;
-        
-        SsEntryImporter::$plugin->ssEntryImporterService->Import( $getParam );        
+
+        $plugin = SsEntryImporter::getInstance();
+        $session = Craft::$app->getSession();
+
+        $sectionId = (int)$this->request->getBodyParam('section');
+        $entryTypeId = (int)$this->request->getBodyParam('entry_type');
+        $entryStatus = $this->request->getBodyParam('entry_status') !== 'false';
+
+        $section = $plugin->getSectionById($sectionId);
+
+        if (!$section || $section->type === Section::TYPE_SINGLE) {
+            $session->setError('Please select a section.');
+            return $this->redirect(UrlHelper::cpUrl('ss-entry-importer/settings'));
+        }
+
+        $entryTypeIds = array_map(fn($entryType) => (int)$entryType->id, $section->getEntryTypes());
+
+        if (!in_array($entryTypeId, $entryTypeIds, true)) {
+            $session->setError('Please select an entry type of the selected section.');
+            return $this->redirect(UrlHelper::cpUrl('ss-entry-importer/settings'));
+        }
+
+        $plugin->importState->set([
+            'section' => $sectionId,
+            'entryType' => $entryTypeId,
+            'entryStatus' => $entryStatus,
+        ]);
+
+        return $this->redirect(UrlHelper::cpUrl('ss-entry-importer'));
     }
 
-    public function actionGetenrty( $sec )
+    /**
+     * Parses the uploaded CSV and keeps it for the field mapping step.
+     */
+    public function actionUpload(): Response
     {
-        if( $sec != '' ) {
-            $section  = Craft::$app->sections->getSectionById($sec);
-            $settings = craft::$app->plugins->getPlugin('ss-entry-importer')->getSettings();
-            if( $section ) {
-                $entryType = $section->getEntryTypes();
-                $html = '';
-                foreach ($entryType as $value) {
-                    $html .= '<option value="'.$value->id.'">'.$value->handle.'</option>';
-                }
-                return json_encode($html);
-            }
-            return false;  
+        $this->requirePostRequest();
+
+        $plugin = SsEntryImporter::getInstance();
+        $session = Craft::$app->getSession();
+        $importUrl = UrlHelper::cpUrl('ss-entry-importer');
+
+        if (!$plugin->importState->getSectionId() || !$plugin->importState->getEntryTypeId()) {
+            $session->setError('please add section and entry type.');
+            return $this->redirect(UrlHelper::cpUrl('ss-entry-importer/settings'));
         }
+
+        $file = UploadedFile::getInstanceByName('file');
+
+        if (!$file || strtolower($file->getExtension()) !== 'csv') {
+            $session->setError('please choose a CSV file..');
+            return $this->redirect($importUrl);
+        }
+
+        $handle = fopen($file->tempName, 'r');
+
+        if ($handle === false) {
+            $session->setError('Could not read the uploaded file.');
+            return $this->redirect($importUrl);
+        }
+
+        $header = null;
+        $rows = [];
+        $skipped = 0;
+
+        while (($row = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
+            // Blank line.
+            if ($row === [null]) {
+                continue;
+            }
+
+            if ($header === null) {
+                // Strip the UTF-8 BOM that Excel adds, otherwise the first column never maps.
+                $row[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string)$row[0]);
+                $header = array_map(fn($column) => trim((string)$column), $row);
+                continue;
+            }
+
+            // array_combine() throws on PHP 8 when the column counts differ.
+            if (count($row) !== count($header)) {
+                $skipped++;
+                continue;
+            }
+
+            $rows[] = array_combine($header, $row);
+        }
+
+        fclose($handle);
+
+        if (empty($header) || empty($rows)) {
+            $session->setError('The CSV file has no data rows.');
+            return $this->redirect($importUrl);
+        }
+
+        $plugin->importState->set([
+            'fileName' => $file->name,
+            'header' => $header,
+            'rows' => $rows,
+        ]);
+
+        $message = 'File uploaded: ' . count($rows) . ' rows.';
+        if ($skipped) {
+            $message .= ' ' . $skipped . ' rows were skipped because their number of columns doesn’t match the header.';
+        }
+        $session->setNotice($message);
+
+        return $this->redirect(UrlHelper::cpUrl('ss-entry-importer/elementmap'));
+    }
+
+    /**
+     * Creates entries from the uploaded CSV using the submitted field mapping.
+     *
+     * Body params: `title` (CSV column for the title), `setting[fieldHandle]` (CSV column per field).
+     */
+    public function actionImport(): Response
+    {
+        $this->requirePostRequest();
+
+        $session = Craft::$app->getSession();
+        $mapUrl = UrlHelper::cpUrl('ss-entry-importer/elementmap');
+
+        try {
+            $result = SsEntryImporter::getInstance()->ssEntryImporterService->import(
+                (string)$this->request->getBodyParam('title', ''),
+                (array)$this->request->getBodyParam('setting', [])
+            );
+        } catch (UserException $e) {
+            $session->setError($e->getMessage());
+            return $this->redirect($mapUrl);
+        }
+
+        if ($result['failed'] === 0) {
+            $session->setNotice('Imported ' . $result['saved'] . ' entries.');
+        } else {
+            $session->setError('Imported ' . $result['saved'] . ' entries, ' . $result['failed'] . ' failed. See the logs for details.');
+        }
+
+        return $this->redirect($mapUrl);
+    }
+
+    /**
+     * Entry types of a section, for the Settings tab dropdown.
+     *
+     * Query param: `sectionId`.
+     */
+    public function actionEntryTypes(): Response
+    {
+        $this->requireAcceptsJson();
+
+        $sectionId = (int)$this->request->getQueryParam('sectionId');
+        $section = SsEntryImporter::getInstance()->getSectionById($sectionId);
+
+        $entryTypes = [];
+
+        if ($section && $section->type !== Section::TYPE_SINGLE) {
+            foreach ($section->getEntryTypes() as $entryType) {
+                $entryTypes[] = [
+                    'id' => (int)$entryType->id,
+                    'name' => $entryType->name,
+                    'handle' => $entryType->handle,
+                ];
+            }
+        }
+
+        return $this->asJson(['entryTypes' => $entryTypes]);
     }
 }

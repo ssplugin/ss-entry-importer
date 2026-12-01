@@ -1,6 +1,6 @@
 <?php
 /**
- * SS Entry Importer plugin for Craft CMS 3.x
+ * SS Entry Importer plugin for Craft CMS 4.x / 5.x
  *
  * The plugin will be used for an importing an entries from a CSV file.(Supported field type: Plain Text, Email, Radio Buttons, Dropdown, URL.)
  *
@@ -10,18 +10,15 @@
 
 namespace ssplugin\ssentryimporter\models;
 
-use ssplugin\ssentryimporter\SsEntryImporter;
-
-use Craft;
 use craft\base\Model;
 
 /**
- * Settings Model
+ * SS Entry Importer settings.
  *
- * Models are containers for data. Just about every time information is passed
- * between services, controllers, and templates in Craft, it’s passed via a model.
- *
- * https://craftcms.com/docs/plugins/models
+ * Intentionally empty since 1.1.0: the selected section/entry type and the
+ * uploaded CSV are per-user import state (see services\ImportState), not
+ * project config settings. Values left over in project config from 1.0.x are
+ * ignored here and removed by the m261201_000000 migration.
  *
  * @author    SystemSeeders
  * @package   SsEntryImporter
@@ -29,38 +26,4 @@ use craft\base\Model;
  */
 class Settings extends Model
 {
-    // Public Properties
-    // =========================================================================
-
-    /**
-     * Some model attribute
-     *
-     * @var string
-     */
-    public string $section = '';
-    public string $entry_type  = '';
-    public string $entry_status  = '';
-    public array $response_data = [];
-    public array $response_header = [];
-
-    // Public Methods
-    // =========================================================================
-
-    /**
-     * Returns the validation rules for attributes.
-     *
-     * Validation rules are used by [[validate()]] to check if attribute values are valid.
-     * Child classes may override this method to declare different validation rules.
-     *
-     * More info: http://www.yiiframework.com/doc-2.0/guide-input-validation.html
-     *
-     * @return array
-     */
-    public function rules(): array
-    {
-        return [
-            ['section', 'string'],            
-            ['entry_type', 'string'],
-        ];
-    }
 }
