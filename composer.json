@@ -2,7 +2,7 @@
     "name": "ssplugin/ss-entry-importer",
     "description": "The plugin will be used for an importing an entries from a CSV file.(Supported field type: Plain Text, Email, Radio Buttons, Dropdown, URL.)",
     "type": "craft-plugin",
-    "version": "1.0.4",
+    "version": "1.1.0",
     "keywords": [
         "craft",
         "cms",
@@ -22,12 +22,12 @@
         }
     ],
     "require": {
-        "craftcms/cms": "^4.0",
-        "php": "^8.0"
+        "craftcms/cms": "^4.0.0 || ^5.0.0",
+        "php": "^8.0.2"
     },
     "autoload": {
         "psr-4": {
-          "ssplugin\\ssentryimporter\\": "src/"
+            "ssplugin\\ssentryimporter\\": "src/"
         }
     },
     "extra": {
@@ -36,9 +36,6 @@
         "hasCpSettings": true,
         "hasCpSection": true,
         "changelogUrl": "https://github.com/ssplugin/ss-entry-importer/blob/master/CHANGELOG.md",
-        "components": {
-            "ssEntryImporterService": "ssplugin\\ssentryimporter\\services\\SsEntryImporterService"
-        },
         "class": "ssplugin\\ssentryimporter\\SsEntryImporter"
     }
 }

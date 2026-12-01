@@ -1,6 +1,6 @@
 <?php
 /**
- * SS Entry Importer plugin for Craft CMS 3.x
+ * SS Entry Importer plugin for Craft CMS 4.x / 5.x
  *
  * The plugin will be used for an importing an entries from a CSV file.(Supported field type: Plain Text, Email, Radio Buttons, Dropdown, URL.)
  *
@@ -10,28 +10,18 @@
 
 namespace ssplugin\ssentryimporter\services;
 
-use ssplugin\ssentryimporter\SsEntryImporter;
-
 use Craft;
 use craft\base\Component;
-use craft\web\Controller;
-use craft\base\Element;
-use craft\base\ElementAction;
-use craft\base\ElementActionInterface;
-use craft\base\ElementInterface;
-use craft\elements\Asset;
-use craft\elements\Category;
-use craft\elements\db\ElementQuery;
 use craft\elements\Entry;
+use craft\helpers\App;
+use craft\models\EntryType;
+use craft\models\Section;
+use ssplugin\ssentryimporter\SsEntryImporter;
+use Throwable;
+use yii\base\UserException;
 
 /**
- * SsEntryImporterService Service
- *
- * All of your plugin’s business logic should go in services, including saving data,
- * retrieving data, etc. They provide APIs that your controllers, template variables,
- * and other plugins can interact with.
- *
- * https://craftcms.com/docs/plugins/services
+ * Creates entries from the current user's uploaded CSV.
  *
  * @author    SystemSeeders
  * @package   SsEntryImporter
@@ -39,78 +29,143 @@ use craft\elements\Entry;
  */
 class SsEntryImporterService extends Component
 {
-    // Public Methods
-    // =========================================================================
+    /**
+     * Value the mapping dropdowns use for "- Select -".
+     */
+    private const NONE = ['', 'NULL'];
 
     /**
-     * This function can literally be anything you want, and you can have as many service
-     * functions as you want
+     * Imports every uploaded CSV row as a new entry.
      *
-     * From any other plugin file, call it like this:
-     *
-     *     SsEntryImporter::$plugin->ssEntryImporterService->exampleService()
-     *
-     * @return mixed
+     * @param string $titleColumn CSV column for the entry title.
+     * @param array<string, string> $mapping Field handle => CSV column.
+     * @return array{saved: int, failed: int}
+     * @throws UserException if the import can't start (nothing selected/uploaded/mapped).
      */
-    public function Import( $getParam )
+    public function import(string $titleColumn, array $mapping): array
     {
-        $settings = craft::$app->plugins->getPlugin('ss-entry-importer')->getSettings();
-        
-        foreach ( $settings->response_data as $key => $value ) {
-            $this->RunImport($value, $getParam);
+        $plugin = SsEntryImporter::getInstance();
+        $state = $plugin->importState;
+
+        $section = $plugin->getSectionById($state->getSectionId());
+        $entryType = $section ? $this->_findEntryType($section, $state->getEntryTypeId()) : null;
+
+        if (!$section || !$entryType) {
+            throw new UserException('Please select enrty type.');
         }
+
+        $rows = $state->getRows();
+        $header = $state->getHeader();
+
+        if (empty($rows)) {
+            throw new UserException('Please upload a CSV file first.');
+        }
+
+        $titleColumn = in_array($titleColumn, self::NONE, true) ? '' : $titleColumn;
+
+        if ($titleColumn !== '' && !in_array($titleColumn, $header, true)) {
+            throw new UserException('The selected title column is not in the uploaded CSV.');
+        }
+
+        if ($titleColumn === '' && $entryType->hasTitleField) {
+            throw new UserException('Please select title field mapping option.');
+        }
+
+        $fieldMapping = $this->_fieldMapping($entryType, $mapping, $header);
+
+        if ($titleColumn === '' && empty($fieldMapping)) {
+            throw new UserException('Please select atleast one field mapping option.');
+        }
+
+        App::maxPowerCaptain();
+
+        $authorId = Craft::$app->getUser()->getId();
+        $enabled = $state->getEntryStatus();
+        $elements = Craft::$app->getElements();
+        $saved = 0;
+        $failed = 0;
+
+        foreach ($rows as $index => $row) {
+            // CSV line number, counting the header row.
+            $line = $index + 2;
+
+            try {
+                $entry = new Entry();
+                $entry->sectionId = (int)$section->id;
+                $entry->typeId = (int)$entryType->id;
+                $entry->setAuthorId($authorId);
+                $entry->enabled = $enabled;
+
+                if ($titleColumn !== '') {
+                    $entry->title = (string)($row[$titleColumn] ?? '');
+                }
+
+                $values = [];
+                foreach ($fieldMapping as $handle => $column) {
+                    $values[$handle] = $row[$column] ?? null;
+                }
+                $entry->setFieldValues($values);
+
+                if ($elements->saveElement($entry)) {
+                    $saved++;
+                    continue;
+                }
+
+                $failed++;
+                Craft::warning(
+                    'CSV line ' . $line . ' was not imported: ' . implode(' ', $entry->getErrorSummary(true)),
+                    'ss-entry-importer'
+                );
+            } catch (Throwable $e) {
+                $failed++;
+                Craft::error('CSV line ' . $line . ' was not imported: ' . $e->getMessage(), 'ss-entry-importer');
+            }
+        }
+
+        Craft::info(
+            'Imported ' . $saved . ' entries into ' . $section->handle . ' (' . $failed . ' failed).',
+            'ss-entry-importer'
+        );
+
+        return ['saved' => $saved, 'failed' => $failed];
     }
 
-    public function RunImport( array $import_data, array $getParam )
+    // Private Methods
+    // =========================================================================
+
+    private function _findEntryType(Section $section, ?int $entryTypeId): ?EntryType
     {
-        
-
-
-        $settings = craft::$app->plugins->getPlugin('ss-entry-importer')->getSettings();
-        $secName = $settings->section;
-        $section = Craft::$app->sections->getSectionById( $secName );
-        $fields = [];
-        
-        foreach ( $getParam['setting'] as $key => $value ) {
-            if( $value != 'NULL' ) {
-                $fields[$key] = $import_data[$value];
+        foreach ($section->getEntryTypes() as $entryType) {
+            if ((int)$entryType->id === $entryTypeId) {
+                return $entryType;
             }
         }
 
-        $author = Craft::$app->getUser()->getIdentity();
+        return null;
+    }
 
-        if( $settings->entry_type != '') {
-            if( $getParam['title'] != 'NULL' ) {
-                if( !empty( $fields ) ) {
+    /**
+     * Keeps only mappings to fields in the entry type's layout and to columns in the CSV.
+     *
+     * @return array<string, string> Field handle => CSV column.
+     */
+    private function _fieldMapping(EntryType $entryType, array $mapping, array $header): array
+    {
+        $handles = array_map(fn($field) => $field->handle, $entryType->getFieldLayout()->getCustomFields());
+        $result = [];
 
-                    $entry = new Entry();
-                    $entry->sectionId = $section->id;
-                    $entry->typeId = isset( $settings->entry_type ) ? $settings->entry_type : 1;
-                    $entry->authorId = isset( $author->id ) ? $author->id : 1;
-                    if( $settings->entry_status == 'false' ) {
-                        $entry->enabled  = false;
-                    } else {
-                        $entry->enabled  = true;
-                    }
-                    
-                    $entry->title    = $import_data[ $getParam['title'] ];
-                    $entry->setFieldValues( $fields );
-        
-                    $success = Craft::$app->elements->saveElement( $entry );                                      
-                    if ( !$success ) {                
-                        Craft::$app->session->setNotice("Couldn’t save the entry..");                    
-                    } else {                
-                        Craft::$app->session->setNotice("Entry saved successfully.");                
-                    } 
-                } else {
-                    Craft::$app->session->setError("Please select atleast one field mapping option.");
-                }
-            } else{
-                Craft::$app->session->setError("Please select title field mapping option.");
+        foreach ($mapping as $handle => $column) {
+            $column = (string)$column;
+
+            if (in_array($column, self::NONE, true)) {
+                continue;
             }
 
-        } else {
-            Craft::$app->session->setError("Please select enrty type.");
-        }       
+            if (in_array($handle, $handles, true) && in_array($column, $header, true)) {
+                $result[$handle] = $column;
+            }
+        }
+
+        return $result;
     }
 }
